@@ -210,13 +210,24 @@ function renderNotFound(barcode) {
     <p class="muted">Barcode ${escapeHtml(barcode)} isn't in the database yet — common for local/regional products.</p>
     <section class="card">
       <h3>Check ingredients anyway</h3>
-      <p class="muted small">Paste or type the ingredient list from the label. No nutrition numbers, but your watch list still runs instantly.</p>
+      <p class="muted small">Photograph the label and OCR reads it for you, or type/paste it yourself. No nutrition numbers, but your watch list still runs instantly either way.</p>
+      <div class="ocr-row">
+        <label class="btn-secondary" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          📷 Photograph label
+          <input type="file" accept="image/*" capture="environment" id="ocr-file" style="display:none">
+        </label>
+        <span id="ocr-status" class="muted small"></span>
+      </div>
       <textarea id="manual-ingredients" rows="4" placeholder="e.g. water, sugar, skim milk powder, whey protein..."></textarea>
       <button class="btn-primary" id="check-manual">Check ingredients</button>
       <div id="manual-result"></div>
     </section>
   `;
   $('#back-to-scan').addEventListener('click', resetToIdle);
+  $('#ocr-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) runOcrOnFile(file, $('#ocr-status'), $('#manual-ingredients'));
+  });
   $('#check-manual').addEventListener('click', () => {
     const text = $('#manual-ingredients').value;
     const flagHits = matchRules(text, getActiveFlagRules());
@@ -230,6 +241,36 @@ function renderNotFound(barcode) {
       <p class="ingredients-text">${highlightIngredients(text, [...flagHits, ...goodHits])}</p>
     `;
   });
+}
+
+// ---------- OCR fallback (tesseract.js, loaded lazily, client-side only) ----------
+function loadTesseractScript() {
+  return new Promise((resolve, reject) => {
+    if (window.Tesseract) return resolve();
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Could not load OCR — check your connection.'));
+    document.head.appendChild(s);
+  });
+}
+async function runOcrOnFile(file, statusEl, textareaEl) {
+  statusEl.textContent = 'Loading OCR…';
+  try {
+    await loadTesseractScript();
+    statusEl.textContent = 'Reading label…';
+    const { data } = await Tesseract.recognize(file, 'eng+rus', {
+      logger: (m) => {
+        statusEl.textContent = m.status === 'recognizing text'
+          ? `Reading label… ${Math.round(m.progress * 100)}%`
+          : m.status;
+      }
+    });
+    textareaEl.value = data.text.trim();
+    statusEl.textContent = 'Done — check the text below before running the check.';
+  } catch (err) {
+    statusEl.textContent = 'OCR failed: ' + (err.message || err);
+  }
 }
 
 function renderError(barcode, err) {

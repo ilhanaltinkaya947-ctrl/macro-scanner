@@ -176,6 +176,8 @@ button {
 .ingredients-text { line-height: 1.6; font-size: 0.9rem; }
 .ingredients-text mark { background: rgba(192,57,43,0.22); color: var(--text); border-radius: 3px; padding: 0 2px; }
 
+.ocr-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; flex-wrap: wrap; }
+
 textarea, input[type=text] {
   width: 100%;
   font-family: inherit;
