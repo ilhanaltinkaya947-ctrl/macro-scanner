@@ -15,7 +15,7 @@ const customRulesListEl = $('#custom-rules-list');
 
 let stream = null;
 let zxingReader = null;
-let nativeLoopActive = false;
+let scanLoopActive = false;
 let detectorInstance = null;
 
 // ---------- storage ----------
@@ -350,7 +350,36 @@ async function lookupProduct(barcode) {
 }
 
 // ---------- scanning ----------
+// A 1D barcode can only be decoded along a scan line that crosses its bars
+// perpendicular to them, so a sideways or upside-down barcode needs the captured
+// frame itself rotated before decoding — neither BarcodeDetector nor ZXing do this
+// for you automatically. We grab each frame onto an offscreen canvas, cycle it
+// through 0/90/180/270 degrees one rotation per animation frame (a full cycle
+// completes in well under a tenth of a second), and run detection on that, so the
+// barcode can face any direction without the product or the phone being realigned.
 function setScanStatus(msg) { statusEl.textContent = msg; }
+
+let captureCanvas, captureCtx;
+const ROTATIONS = [0, 90, 180, 270];
+let rotationIndex = 0;
+
+function drawRotatedFrame(angle) {
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if (!vw || !vh) return null;
+  if (!captureCanvas) {
+    captureCanvas = document.createElement('canvas');
+    captureCtx = captureCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const swapped = angle === 90 || angle === 270;
+  captureCanvas.width = swapped ? vh : vw;
+  captureCanvas.height = swapped ? vw : vh;
+  captureCtx.save();
+  captureCtx.translate(captureCanvas.width / 2, captureCanvas.height / 2);
+  captureCtx.rotate(angle * Math.PI / 180);
+  captureCtx.drawImage(videoEl, -vw / 2, -vh / 2, vw, vh);
+  captureCtx.restore();
+  return captureCanvas;
+}
 
 async function startScanning() {
   scanIdleEl.hidden = true;
@@ -358,11 +387,30 @@ async function startScanning() {
   scanLiveEl.hidden = false;
   setScanStatus('Requesting camera…');
   try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    videoEl.srcObject = stream;
+    await videoEl.play();
+    setupTorchButton();
+
     if ('BarcodeDetector' in window) {
-      await startNative();
+      let formats;
+      try { formats = await BarcodeDetector.getSupportedFormats(); } catch { formats = []; }
+      const wanted = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'].filter(f => formats.includes(f));
+      detectorInstance = new BarcodeDetector(wanted.length ? { formats: wanted } : undefined);
     } else {
-      await startZXing();
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+        ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8,
+        ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E, ZXing.BarcodeFormat.CODE_128
+      ]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      zxingReader = new ZXing.BrowserMultiFormatReader(hints);
     }
+
+    setScanStatus('Point the camera at a barcode — any angle works');
+    rotationIndex = 0;
+    scanLoopActive = true;
+    requestAnimationFrame(scanLoop);
   } catch (err) {
     setScanStatus('Camera unavailable: ' + (err.message || err));
     scanLiveEl.hidden = true;
@@ -370,42 +418,25 @@ async function startScanning() {
   }
 }
 
-async function startNative() {
-  let formats;
-  try { formats = await BarcodeDetector.getSupportedFormats(); } catch { formats = []; }
-  const wanted = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'].filter(f => formats.includes(f));
-  detectorInstance = new BarcodeDetector(wanted.length ? { formats: wanted } : undefined);
-  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-  videoEl.srcObject = stream;
-  await videoEl.play();
-  setupTorchButton();
-  setScanStatus('Point the camera at a barcode');
-  nativeLoopActive = true;
-  requestAnimationFrame(nativeLoop);
-}
-async function nativeLoop() {
-  if (!nativeLoopActive) return;
-  try {
-    const codes = await detectorInstance.detect(videoEl);
-    if (codes.length) { onDetected(codes[0].rawValue); return; }
-  } catch { /* transient decode errors are normal mid-frame */ }
-  requestAnimationFrame(nativeLoop);
-}
-
-async function startZXing() {
-  setScanStatus('Point the camera at a barcode');
-  zxingReader = new ZXing.BrowserMultiFormatReader();
-  let deviceId;
-  try {
-    const devices = await ZXing.BrowserMultiFormatReader.listVideoInputDevices();
-    const back = devices.find(d => /back|rear|environment/i.test(d.label));
-    deviceId = (back || devices[devices.length - 1] || {}).deviceId;
-  } catch { /* device listing can fail before permission grant; decodeFromVideoDevice will prompt */ }
-  await zxingReader.decodeFromVideoDevice(deviceId, videoEl, (result) => {
-    if (result) onDetected(result.getText());
-  });
-  stream = videoEl.srcObject;
-  setupTorchButton();
+async function scanLoop() {
+  if (!scanLoopActive) return;
+  const angle = ROTATIONS[rotationIndex % ROTATIONS.length];
+  rotationIndex++;
+  const frame = drawRotatedFrame(angle);
+  if (frame) {
+    try {
+      if (detectorInstance) {
+        const codes = await detectorInstance.detect(frame);
+        if (codes.length) { onDetected(codes[0].rawValue); return; }
+      } else if (zxingReader) {
+        try {
+          const result = zxingReader.decode(frame);
+          if (result) { onDetected(result.getText()); return; }
+        } catch { /* NotFoundException/ChecksumException/FormatException: no barcode in this frame at this angle */ }
+      }
+    } catch { /* transient decode errors are normal mid-frame */ }
+  }
+  requestAnimationFrame(scanLoop);
 }
 
 function setupTorchButton() {
@@ -426,8 +457,9 @@ function setupTorchButton() {
 }
 
 function stopScanning() {
-  nativeLoopActive = false;
-  if (zxingReader) { try { zxingReader.reset(); } catch {} zxingReader = null; }
+  scanLoopActive = false;
+  detectorInstance = null;
+  zxingReader = null;
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
 }
 
