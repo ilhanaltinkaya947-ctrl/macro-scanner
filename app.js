@@ -549,6 +549,15 @@ const startTab = (location.hash || '#scan').slice(1);
 switchTab(['scan', 'history', 'settings'].includes(startTab) ? startTab : 'scan');
 
 if ('serviceWorker' in navigator) {
+  // When a new service worker takes over (an update was found and installed), the page
+  // it's already running is still the old code — reload once so the new version actually
+  // shows, instead of silently caching an update the person never sees applied.
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    swRefreshing = true;
+    location.reload();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is best-effort */ });
   });

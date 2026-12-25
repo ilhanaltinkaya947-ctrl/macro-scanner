@@ -1,4 +1,8 @@
-const SHELL_CACHE = 'macroscan-shell-v1';
+// Bump this on any deploy that should force a clean cache break. Day to day, the shell
+// fetch handler below uses stale-while-revalidate, so updates reach users after one
+// reload even without a version bump here.
+const VERSION = 'v2';
+const SHELL_CACHE = 'macroscan-shell-' + VERSION;
 const OFF_CACHE = 'macroscan-off-v1';
 const SHELL_FILES = [
   './', './index.html', './style.css', './app.js', './rules.js', './manifest.json',
@@ -44,8 +48,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App shell + libraries: cache-first, falling back to network.
+  // App shell + libraries: stale-while-revalidate. Serve the cached copy instantly, but
+  // always refetch in the background and update the cache, so a forgotten version bump
+  // still self-heals after one reload instead of serving stale code forever.
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      const cached = await cache.match(event.request);
+      const network = fetch(event.request).then((resp) => {
+        if (resp && resp.ok) cache.put(event.request, resp.clone());
+        return resp;
+      }).catch(() => cached);
+      return cached || network;
+    })
   );
 });
