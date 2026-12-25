@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Macro & Skin Scanner</title>
+<meta name="theme-color" content="#2f6f62">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MacroScan">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <h1>Macro & Skin Scanner</h1>
+    <span class="tagline">instant, offline, yours</span>
+  </header>
+
+  <main>
+    <section class="tab-panel" data-tab="scan">
+
+      <div id="scan-idle">
+        <div class="scan-icon">📷</div>
+        <p>Scan a barcode to see macros, micros, and anything on your personal watch list — instantly, no app-switching.</p>
+        <button class="btn-primary" id="start-scan-btn">Start scanning</button>
+        <div style="height:10px"></div>
+        <button class="btn-secondary" id="manual-barcode-btn">Enter barcode manually</button>
+      </div>
+
+      <div id="scan-live" hidden>
+        <div class="camera-wrap">
+          <video id="camera" playsinline muted autoplay></video>
+          <div class="scan-frame"></div>
+        </div>
+        <p id="scan-status">Requesting camera…</p>
+        <div class="live-controls">
+          <button class="btn-secondary" id="torch-btn" hidden>🔦 Torch</button>
+          <button class="btn-secondary" id="stop-scan-btn">Cancel</button>
+        </div>
+      </div>
+
+      <div id="result" hidden></div>
+
+    </section>
+
+    <section class="tab-panel" data-tab="history" hidden>
+      <h2>Recent scans</h2>
+      <ul id="history-list"></ul>
+    </section>
+
+    <section class="tab-panel" data-tab="settings" hidden>
+      <h2>Watch list</h2>
+      <p class="about-note">Diet-and-acne research is still evolving. This list has the ingredients with the most consistent published link — not guaranteed triggers for you personally. Turn off what doesn't apply, and add what you've learned about your own skin.</p>
+      <ul id="rules-list"></ul>
+
+      <h3 style="margin-top:20px">Your custom entries</h3>
+      <ul id="custom-rules-list"></ul>
+
+      <form id="add-rule-form">
+        <input type="text" id="rule-label" placeholder="Name (e.g. Chocolate)" required>
+        <input type="text" id="rule-terms" placeholder="Terms to match, comma-separated (e.g. cocoa, chocolate)" required>
+        <input type="text" id="rule-reason" placeholder="Why it's on your list (optional)">
+        <select id="rule-severity">
+          <option value="flag">Flag (red)</option>
+          <option value="caution" selected>Caution (amber)</option>
+        </select>
+        <button class="btn-primary" type="submit">Add to watch list</button>
+      </form>
+
+      <div style="height:16px"></div>
+      <button class="btn-ghost" id="reset-rules">Reset to defaults</button>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <div class="inner">
+      <button class="nav-btn active" data-tab="scan"><span class="icon">📷</span>Scan</button>
+      <button class="nav-btn" data-tab="history"><span class="icon">🕑</span>History</button>
+      <button class="nav-btn" data-tab="settings"><span class="icon">⚙️</span>Settings</button>
+    </div>
+  </nav>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="rules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
