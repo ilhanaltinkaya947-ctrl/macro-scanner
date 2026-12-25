@@ -94,7 +94,9 @@ function normalizeProduct(barcode, p) {
   const activeFlagRules = getActiveFlagRules();
   const flagHits = matchRules(p.ingredients_text, activeFlagRules);
   const goodHits = matchRules(p.ingredients_text, GOOD_MICRO_RULES);
-  const severity = worstSeverity(flagHits);
+  // Open Food Facts often has macros from one contributor but no ingredient list from
+  // anyone — that's "we don't know", not "nothing flagged". Keep those distinct.
+  const severity = p.ingredients_text ? worstSeverity(flagHits) : 'unknown';
 
   return {
     barcode,
@@ -110,8 +112,49 @@ function normalizeProduct(barcode, p) {
 }
 
 // ---------- rendering ----------
-function sevColor(sev) { return sev === 'flag' ? 'var(--danger)' : sev === 'caution' ? 'var(--warn)' : 'var(--good)'; }
-function sevLabel(sev) { return sev === 'flag' ? 'Flagged' : sev === 'caution' ? 'Caution' : 'Clear'; }
+function sevColor(sev) {
+  return sev === 'flag' ? 'var(--danger)' : sev === 'caution' ? 'var(--warn)' : sev === 'unknown' ? 'var(--text-dim)' : 'var(--good)';
+}
+function sevLabel(sev) {
+  return sev === 'flag' ? 'Flagged' : sev === 'caution' ? 'Caution' : sev === 'unknown' ? 'No data' : 'Clear';
+}
+
+// Shared "photograph or paste ingredients" block, used both when a barcode isn't found
+// at all and when it's found but Open Food Facts has no ingredient text on file for it.
+function ingredientCheckHtml(promptText) {
+  return `
+    <p class="muted small">${escapeHtml(promptText)}</p>
+    <div class="ocr-row">
+      <label class="btn-secondary" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+        📷 Photograph label
+        <input type="file" accept="image/*" capture="environment" id="ocr-file" style="display:none">
+      </label>
+      <span id="ocr-status" class="muted small"></span>
+    </div>
+    <textarea id="manual-ingredients" rows="4" placeholder="e.g. water, sugar, skim milk powder, whey protein..."></textarea>
+    <button class="btn-primary" id="check-manual">Check ingredients</button>
+    <div id="manual-result"></div>
+  `;
+}
+function wireIngredientCheck() {
+  $('#ocr-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) runOcrOnFile(file, $('#ocr-status'), $('#manual-ingredients'));
+  });
+  $('#check-manual').addEventListener('click', () => {
+    const text = $('#manual-ingredients').value;
+    const flagHits = matchRules(text, getActiveFlagRules());
+    const goodHits = matchRules(text, GOOD_MICRO_RULES);
+    const severity = worstSeverity(flagHits);
+    const out = $('#manual-result');
+    out.innerHTML = `
+      <p><span class="badge" style="background:${sevColor(severity)}">${sevLabel(severity)}</span></p>
+      ${flagHits.map(h => `<div class="chip-row"><span class="chip chip-${h.severity}">${escapeHtml(h.label)}</span><p class="chip-reason">${escapeHtml(h.reason)}</p></div>`).join('')}
+      ${goodHits.map(h => `<div class="chip-row"><span class="chip chip-good">${escapeHtml(h.label)}</span><p class="chip-reason">${escapeHtml(h.reason)}</p></div>`).join('')}
+      <p class="ingredients-text">${highlightIngredients(text, [...flagHits, ...goodHits])}</p>
+    `;
+  });
+}
 
 function highlightIngredients(text, hits) {
   if (!text) return '';
@@ -183,19 +226,27 @@ function renderProduct(product) {
       ${microHtml}
     </section>
 
-    <section class="card">
-      <h3>Your watch list</h3>
-      ${flagsHtml}
-    </section>
+    ${product.ingredientsText ? `
+      <section class="card">
+        <h3>Your watch list</h3>
+        ${flagsHtml}
+      </section>
 
-    ${goodHtml ? `<section class="card"><h3>Skin-supportive</h3>${goodHtml}</section>` : ''}
+      ${goodHtml ? `<section class="card"><h3>Skin-supportive</h3>${goodHtml}</section>` : ''}
 
-    <section class="card">
-      <h3>Ingredients</h3>
-      <p class="ingredients-text">${highlightIngredients(product.ingredientsText, [...product.flagHits, ...product.goodHits]) || '<span class="muted">Not provided for this product.</span>'}</p>
-    </section>
+      <section class="card">
+        <h3>Ingredients</h3>
+        <p class="ingredients-text">${highlightIngredients(product.ingredientsText, [...product.flagHits, ...product.goodHits])}</p>
+      </section>
+    ` : `
+      <section class="card">
+        <h3>Your watch list</h3>
+        ${ingredientCheckHtml("Open Food Facts has macros for this product but no ingredient list yet, so nothing was checked. Photograph the can's ingredient panel to check it anyway.")}
+      </section>
+    `}
   `;
   $('#back-to-scan').addEventListener('click', resetToIdle);
+  if (!product.ingredientsText) wireIngredientCheck();
 }
 
 function renderNotFound(barcode) {
@@ -210,37 +261,11 @@ function renderNotFound(barcode) {
     <p class="muted">Barcode ${escapeHtml(barcode)} isn't in the database yet — common for local/regional products.</p>
     <section class="card">
       <h3>Check ingredients anyway</h3>
-      <p class="muted small">Photograph the label and OCR reads it for you, or type/paste it yourself. No nutrition numbers, but your watch list still runs instantly either way.</p>
-      <div class="ocr-row">
-        <label class="btn-secondary" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-          📷 Photograph label
-          <input type="file" accept="image/*" capture="environment" id="ocr-file" style="display:none">
-        </label>
-        <span id="ocr-status" class="muted small"></span>
-      </div>
-      <textarea id="manual-ingredients" rows="4" placeholder="e.g. water, sugar, skim milk powder, whey protein..."></textarea>
-      <button class="btn-primary" id="check-manual">Check ingredients</button>
-      <div id="manual-result"></div>
+      ${ingredientCheckHtml('Photograph the label and OCR reads it for you, or type/paste it yourself. No nutrition numbers, but your watch list still runs instantly either way.')}
     </section>
   `;
   $('#back-to-scan').addEventListener('click', resetToIdle);
-  $('#ocr-file').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (file) runOcrOnFile(file, $('#ocr-status'), $('#manual-ingredients'));
-  });
-  $('#check-manual').addEventListener('click', () => {
-    const text = $('#manual-ingredients').value;
-    const flagHits = matchRules(text, getActiveFlagRules());
-    const goodHits = matchRules(text, GOOD_MICRO_RULES);
-    const severity = worstSeverity(flagHits);
-    const out = $('#manual-result');
-    out.innerHTML = `
-      <p><span class="badge" style="background:${sevColor(severity)}">${sevLabel(severity)}</span></p>
-      ${flagHits.map(h => `<div class="chip-row"><span class="chip chip-${h.severity}">${escapeHtml(h.label)}</span><p class="chip-reason">${escapeHtml(h.reason)}</p></div>`).join('')}
-      ${goodHits.map(h => `<div class="chip-row"><span class="chip chip-good">${escapeHtml(h.label)}</span><p class="chip-reason">${escapeHtml(h.reason)}</p></div>`).join('')}
-      <p class="ingredients-text">${highlightIngredients(text, [...flagHits, ...goodHits])}</p>
-    `;
-  });
+  wireIngredientCheck();
 }
 
 // ---------- OCR fallback (tesseract.js, loaded lazily, client-side only) ----------
